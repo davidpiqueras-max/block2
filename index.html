@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Menu con bloqueo de nuevas páginas</title>
+  <style>
+    :root{--accent:#2563eb;--bg:#0f172a;--card:#0b1220;color:#fff}
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#071029,#0b1220);color:#e6eef8;margin:0;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:40px;}
+    .container{width:900px;max-width:95%}
+    .topbar{display:flex;gap:12px;align-items:center;margin-bottom:18px}
+    .btn{background:var(--accent);color:white;padding:10px 14px;border-radius:10px;border:0;cursor:pointer;font-weight:600;box-shadow:0 6px 18px rgba(37,99,235,0.18)}
+    .btn.secondary{background:transparent;border:1px solid rgba(255,255,255,0.08)}
+    .status{padding:10px 14px;border-radius:8px;background:rgba(255,255,255,0.03);font-weight:600}
+    .menu{background:rgba(255,255,255,0.02);padding:18px;border-radius:12px;box-shadow:0 8px 30px rgba(2,6,23,0.6)}
+    h1{margin:0 0 8px 0;font-size:18px}
+    p{margin:0 0 12px 0;color:rgba(230,238,248,0.8)}
+    .links{display:flex;flex-wrap:wrap;gap:10px}
+    .links a{padding:8px 12px;border-radius:8px;background:rgba(255,255,255,0.03);text-decoration:none;color:inherit;border:1px dashed rgba(255,255,255,0.03)}
+    .indicator{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;vertical-align:middle}
+    .on{background:#22c55e}
+    .off{background:#ef4444}
+    .note{margin-top:12px;color:rgba(230,238,248,0.65);font-size:13px}
+    pre{background:rgba(0,0,0,0.2);padding:8px;border-radius:8px;overflow:auto;color:#cfe9ff}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <button id="toggleBtn" class="btn">Activar bloqueo</button>
+      <div id="status" class="status"><span class="indicator off" id="led"></span>Desactivado</div>
+      <button id="help" class="btn secondary">¿Qué bloquea?</button>
+    </div>
+
+    <div class="menu" id="menu">
+      <h1>Menú / Controlador de bloqueo</h1>
+      <p>Cuando el bloqueo está <strong>activo</strong>, el script intercepta la mayoría de intentos de abrir nuevas páginas desde esta página.</p>
+
+      <div class="links" id="sampleLinks">
+        <a href="https://example.com" target="_blank">Enlace externo (target=_blank)</a>
+        <a href="https://example.com">Enlace externo (misma ventana)</a>
+        <a href="#internal">Enlace interno</a>
+        <a href="javascript:window.open('https://example.com')" id="jsOpen">window.open (JS)</a>
+        <a href="mailto:test@example.com">Mailto</a>
+      </div>
+
+      <div class="note">
+        Sugerencia: prueba clic normal, Ctrl/Cmd+clic, clic central y menú contextual sobre los enlaces para ver cómo reacciona.
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  let blocking = false;
+  const toggleBtn = document.getElementById('toggleBtn');
+  const led = document.getElementById('led');
+  const status = document.getElementById('status');
+
+  // Guardamos el window.open original para restaurar luego
+  const originalWindowOpen = window.open.bind(window);
+
+  function setUI() {
+    if (blocking) {
+      toggleBtn.textContent = 'Desactivar bloqueo';
+      led.classList.remove('off'); led.classList.add('on');
+      status.innerHTML = '<span class="indicator on"></span>Activo — navegación bloqueada desde la página';
+    } else {
+      toggleBtn.textContent = 'Activar bloqueo';
+      led.classList.remove('on'); led.classList.add('off');
+      status.innerHTML = '<span class="indicator off"></span>Desactivado';
+    }
+  }
+
+  // ---- Handlers ----
+  function clickHandler(e) {
+    if (!blocking) return;
+    const a = e.target.closest && e.target.closest('a');
+    if (!a) return;
+
+    // Siempre prevenimos la navegación si está activado
+    // Esto captura: clic normal, ctrl+clic, middle click, shift+clic, target=_blank...
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    // Si quieres permitir ciertos enlaces (por ejemplo mailto) puedes excluirlos:
+    // if (a.protocol && a.protocol.startsWith('mailto')) return;
+
+    console.log('[bloqueador] Navegación desde enlace evitada:', a.href);
+  }
+
+  function contextMenuHandler(e) {
+    if (!blocking) return;
+    // evitar "Abrir enlace en pestaña nueva" desde menú contextual sobre enlaces
+    if (e.target.closest && e.target.closest('a')) {
+      e.preventDefault();
+      console.log('[bloqueador] menú contextual sobre enlace bloqueado');
+    }
+  }
+
+  function submitHandler(e) {
+    if (!blocking) return;
+    // Bloquear envíos de formulario que podrían navegar
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    console.log('[bloqueador] submit bloqueado');
+  }
+
+  let beforeunloadHandler = function(e) {
+    if (!blocking) return;
+    // En navegadores modernos no puedes personalizar el texto, pero regresar algo 
+    // debería disparar el prompt en muchos navegadores.
+    const message = 'El bloqueo está activo — ¿seguro que quieres salir?';
+    e.preventDefault();
+    e.returnValue = message; // required for some browsers
+    return message;
+  };
+
+  function keydownHandler(e) {
+    if (!blocking) return;
+    // Intento de bloquear atajos comunes; esto no garantiza bloqueo total.
+    const key = (e.key || '').toLowerCase();
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && ['t','n','w','r','l'].includes(key)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      console.log('[bloqueador] intento de atajo bloqueado:', key);
+    }
+  }
+
+  // Override window.open
+  function overrideWindowOpen(enable) {
+    if (enable) {
+      window.open = function() {
+        console.log('[bloqueador] window.open bloqueado con argumentos:', arguments);
+        return null;
+      };
+    } else {
+      window.open = originalWindowOpen;
+    }
+  }
+
+  // Activar / desactivar bloqueo
+  function enableBlocking() {
+    if (blocking) return;
+    blocking = true;
+    document.addEventListener('click', clickHandler, true); // use capture to catch earlier
+    document.addEventListener('contextmenu', contextMenuHandler, true);
+    document.addEventListener('submit', submitHandler, true);
+    document.addEventListener('keydown', keydownHandler, true);
+    window.addEventListener('beforeunload', beforeunloadHandler);
+    overrideWindowOpen(true);
+    setUI();
+    console.log('[bloqueador] activado');
+  }
+
+  function disableBlocking() {
+    if (!blocking) return;
+    blocking = false;
+    document.removeEventListener('click', clickHandler, true);
+    document.removeEventListener('contextmenu', contextMenuHandler, true);
+    document.removeEventListener('submit', submitHandler, true);
+    document.removeEventListener('keydown', keydownHandler, true);
+    window.removeEventListener('beforeunload', beforeunloadHandler);
+    overrideWindowOpen(false);
+    setUI();
+    console.log('[bloqueador] desactivado');
+  }
+
+  toggleBtn.addEventListener('click', () => {
+    if (blocking) disableBlocking(); else enableBlocking();
+  });
+
+  // Small help dialog
+  document.getElementById('help').addEventListener('click', () => {
+    alert(
+      '¿Qué bloquea?\n' +
+      '- Clicks en enlaces (incl. Ctrl/Cmd+clic y botón central) desde esta página.\n' +
+      '- window.open() desde scripts.\n' +
+      '- Envios de formularios y menú contextual sobre enlaces.\n\n' +
+      'Limitaciones: no puede evitar que el usuario escriba otra URL, use marcadores, o acciones del navegador que no permitan interceptarse.'
+    );
+  });
+
+  // State UI initial
+  setUI();
+
+})();
+</script>
+</body>
+</html>
